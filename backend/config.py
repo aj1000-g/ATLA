@@ -55,6 +55,12 @@ class Settings:
     JUDGE0_CPU_TIME_LIMIT: float = float(os.getenv("JUDGE0_CPU_TIME_LIMIT", "2.0"))
     JUDGE0_MEMORY_LIMIT: int = int(os.getenv("JUDGE0_MEMORY_LIMIT", "128000"))
 
+    # JDoodle Compiler API (free no-card isolated sandbox alternative)
+    _raw_jdoodle_id: str = os.getenv("JDOODLE_CLIENT_ID", "").strip()
+    _raw_jdoodle_secret: str = os.getenv("JDOODLE_CLIENT_SECRET", "").strip()
+    JDOODLE_CLIENT_ID: str = "" if _is_placeholder(_raw_jdoodle_id) else _raw_jdoodle_id
+    JDOODLE_CLIENT_SECRET: str = "" if _is_placeholder(_raw_jdoodle_secret) else _raw_jdoodle_secret
+
     # Optional Supabase config (for future cloud migration)
     _raw_supabase_url: str = os.getenv("VITE_SUPABASE_URL", "").strip()
     _raw_supabase_anon: str = os.getenv("VITE_SUPABASE_ANON_KEY", "").strip()
@@ -77,17 +83,29 @@ class Settings:
         return bool(self.JUDGE0_API_KEY)
 
     @property
+    def jdoodle_enabled(self) -> bool:
+        return bool(self.JDOODLE_CLIENT_ID and self.JDOODLE_CLIENT_SECRET)
+
+    @property
     def supabase_enabled(self) -> bool:
         return bool(self.SUPABASE_URL and self.SUPABASE_ANON_KEY)
 
     def service_status(self) -> dict:
         """Safe status summary (no secrets ever returned)."""
+        if self.judge0_enabled:
+            runner_status = "judge0_live"
+        elif self.jdoodle_enabled:
+            runner_status = "jdoodle_live"
+        else:
+            runner_status = "simulated_fallback"
+
         return {
             "database": "sqlite (local)",
             "supabase_cloud": "configured" if self.supabase_enabled else "not_configured",
             "gemini_ai": "live" if self.gemini_enabled else "fallback_mock",
             "gemini_model": self.GEMINI_MODEL if self.gemini_enabled else None,
-            "judge0_runner": "live" if self.judge0_enabled else "simulated_fallback",
+            "code_runner": runner_status,
+            "judge0_runner": runner_status,
             "certificate_signing": (
                 "ephemeral_dev_secret"
                 if self.CERT_SECRET_IS_EPHEMERAL
