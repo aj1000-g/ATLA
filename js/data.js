@@ -225,23 +225,17 @@ const ALTA_DATA = {
 
   // Public catalog metadata ONLY (zero reference solutions, checkpoints, or hidden tests)
   problemsCatalog: [
-    {
-      id: "two-sum",
-      title: "Two Sum",
-      difficulty: "Foundational",
-      description: "Given an array of integers nums and an integer target, return indices of the two numbers such that they add up to target. You may not use the same element twice."
-    },
-    {
-      id: "valid-palindrome",
-      title: "Valid Palindrome",
-      difficulty: "Introductory",
-      description: "Given a string s, return true if it is a palindrome after converting all uppercase letters into lowercase and removing non-alphanumeric characters."
-    },
-    {
-      id: "best-time-to-buy-sell-stock",
-      title: "Best Time to Buy and Sell Stock",
-      difficulty: "Foundational",
-      description: "Given an array prices where prices[i] is the stock price on day i, maximize profit by choosing one day to buy and a future day to sell."
-    }
+    { id: "two-sum", title: "Two Sum", difficulty: "Foundational", description: "Given an array of integers nums and an integer target, return indices of the two numbers such that they add up to target. You may not use the same element twice." },
+    { id: "valid-palindrome", title: "Valid Palindrome", difficulty: "Introductory", description: "Given a string s, return true if it is a palindrome after converting all uppercase letters into lowercase and removing non-alphanumeric characters." },
+    { id: "best-time-to-buy-sell-stock", title: "Best Time to Buy and Sell Stock", difficulty: "Foundational", description: "Given an array prices where prices[i] is the stock price on day i, maximize profit by choosing one day to buy and a future day to sell." },
+    { id: "contains-duplicate", title: "Contains Duplicate", difficulty: "Introductory", description: "Given an integer array nums, return true if any value appears at least twice in the array." },
+    { id: "valid-anagram", title: "Valid Anagram", difficulty: "Introductory", description: "Given two strings s and t, return true if t is an anagram of s." },
+    { id: "maximum-subarray", title: "Maximum Subarray", difficulty: "Intermediate", description: "Given an integer array nums, find the contiguous subarray with the largest sum and return its sum." },
+    { id: "move-zeroes", title: "Move Zeroes", difficulty: "Introductory", description: "Move all zeroes to the end while keeping the relative order of non-zero elements." },
+    { id: "valid-parentheses", title: "Valid Parentheses", difficulty: "Foundational", description: "Given a string containing '()', '{}', '[]', return true if brackets are validly matched and nested." },
+    { id: "binary-search", title: "Binary Search", difficulty: "Foundational", description: "Given a sorted array nums and a target, return its index or -1 if missing." },
+    { id: "longest-common-prefix", title: "Longest Common Prefix", difficulty: "Introductory", description: "Return the longest common prefix string shared by all strings in the array." },
+    { id: "missing-number", title: "Missing Number", difficulty: "Introductory", description: "Given n distinct numbers in [0, n], return the single missing number." },
+    { id: "single-number", title: "Single Number", difficulty: "Introductory", description: "Every element appears twice except one — return the unique element." }
   ]
 };
