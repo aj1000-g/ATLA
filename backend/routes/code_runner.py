@@ -22,6 +22,7 @@ from services.scoring_service import (
     get_or_create_problem_state,
 )
 from services.security_service import award_tokens_for_solve, verify_problem_unlock
+import supabase_store
 
 router = APIRouter(prefix="/api/code", tags=["Code Execution"])
 
@@ -188,6 +189,7 @@ def execute_code(payload: CodeExecuteRequest, current: dict = Depends(require_us
                         response["retryRoundRequired"] = True
                         response["nextRoundError"] = str(exc)
 
+            supabase_store.sync_user_cloud_state(conn, current["sub"])
             return response
 
         # --- PRACTICE ROUND QUESTION EXECUTION ---
@@ -260,4 +262,5 @@ def execute_code(payload: CodeExecuteRequest, current: dict = Depends(require_us
         )
         result["submissionId"] = submission_id
         result["unlockStatus"] = unlock_status
+        supabase_store.sync_user_cloud_state(conn, current["sub"])
         return result

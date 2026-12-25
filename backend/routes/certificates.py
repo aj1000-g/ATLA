@@ -16,6 +16,7 @@ from services.security_service import (
     evaluate_certificate_eligibility,
     sign_certificate_hash,
 )
+import supabase_store
 
 router = APIRouter(prefix="/api/certificates", tags=["Certificates"])
 
@@ -71,6 +72,7 @@ def issue_certificate(payload: IssueCertificateRequest, current: dict = Depends(
                 issued_at,
             ),
         )
+        supabase_store.sync_user_cloud_state(conn, current["sub"])
 
     return {
         "certificateNumber": cert_number,

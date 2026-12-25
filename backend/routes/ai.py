@@ -19,6 +19,7 @@ from services.gemini_service import (
 )
 from services.scoring_service import create_next_practice_round, get_or_create_problem_state
 from services.security_service import is_solution_unlocked
+import supabase_store
 
 router = APIRouter(prefix="/api/ai", tags=["AI Engine"])
 
@@ -101,6 +102,7 @@ def diagnostic(payload: DiagnosticRequest, current: dict = Depends(require_user)
                         now,
                     ),
                 )
+        supabase_store.sync_user_cloud_state(conn, current["sub"])
 
     result["weakPoints"] = merged_weak_points
     return result
@@ -139,6 +141,7 @@ def practice_round(payload: PracticeRoundRequest, current: dict = Depends(requir
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail=f"Could not generate 4 unique practice questions. Please retry. ({exc})",
             )
+        supabase_store.sync_user_cloud_state(conn, current["sub"])
 
     round_data["sessionId"] = session_id
     return round_data

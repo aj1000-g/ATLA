@@ -13,6 +13,7 @@ from routes.auth import get_optional_user, require_user
 from services.gemini_service import GeminiServiceError, generate_walkthrough
 from services.scoring_service import get_full_problem_state, get_or_create_problem_state
 from services.security_service import is_solution_unlocked
+import supabase_store
 
 router = APIRouter(prefix="/api", tags=["Problems & Sessions"])
 
@@ -183,6 +184,7 @@ def create_session(payload: CreateSessionRequest, current: dict = Depends(requir
             (session_id, now, state["id"]),
         )
         full_state = get_full_problem_state(conn, current["sub"], problem["id"])
+        supabase_store.sync_user_cloud_state(conn, current["sub"])
 
     return {
         "sessionId": session_id,

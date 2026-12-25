@@ -11,13 +11,21 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from config import settings
-from database import init_db
+from database import db_session, init_db
 from routes import ai, auth, certificates, code_runner, gamification, problems
+import supabase_store
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    if settings.supabase_enabled:
+        try:
+            with db_session() as conn:
+                res = supabase_store.hydrate_sqlite_from_supabase(conn)
+            print("[ALTA Cloud DB] Hydrated from Supabase PostgreSQL:", res.get("counts"))
+        except Exception as exc:
+            print(f"[ALTA Cloud DB WARN] Could not hydrate from Supabase at startup: {exc}")
     yield
 
 

@@ -18,6 +18,7 @@ from services.security_service import (
     evaluate_certificate_eligibility,
     verify_problem_unlock,
 )
+import supabase_store
 
 router = APIRouter(prefix="/api", tags=["Gamification & Progress"])
 
@@ -25,13 +26,17 @@ router = APIRouter(prefix="/api", tags=["Gamification & Progress"])
 @router.post("/unlock/verify")
 def unlock_verify(payload: UnlockVerifyRequest, current: dict = Depends(require_user)):
     with db_session() as conn:
-        return verify_problem_unlock(conn, current["sub"], payload.sessionId, payload.problemId)
+        res = verify_problem_unlock(conn, current["sub"], payload.sessionId, payload.problemId)
+        supabase_store.sync_user_cloud_state(conn, current["sub"])
+        return res
 
 
 @router.post("/gamification/award")
 def award_tokens(payload: AwardTokensRequest, current: dict = Depends(require_user)):
     with db_session() as conn:
-        return award_tokens_for_solve(conn, current["sub"], payload.problemId, hints_used=payload.hintsUsed)
+        res = award_tokens_for_solve(conn, current["sub"], payload.problemId, hints_used=payload.hintsUsed)
+        supabase_store.sync_user_cloud_state(conn, current["sub"])
+        return res
 
 
 @router.get("/tokens")

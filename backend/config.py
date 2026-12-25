@@ -61,11 +61,14 @@ class Settings:
     JDOODLE_CLIENT_ID: str = "" if _is_placeholder(_raw_jdoodle_id) else _raw_jdoodle_id
     JDOODLE_CLIENT_SECRET: str = "" if _is_placeholder(_raw_jdoodle_secret) else _raw_jdoodle_secret
 
-    # Optional Supabase config (for future cloud migration)
+    # Optional Supabase config (permanent cloud persistence + real Auth)
     _raw_supabase_url: str = os.getenv("VITE_SUPABASE_URL", "").strip()
     _raw_supabase_anon: str = os.getenv("VITE_SUPABASE_ANON_KEY", "").strip()
-    SUPABASE_URL: str = "" if _is_placeholder(_raw_supabase_url) else _raw_supabase_url
+    _raw_supabase_service: str = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+    SUPABASE_URL: str = "" if _is_placeholder(_raw_supabase_url) else _raw_supabase_url.rstrip("/")
     SUPABASE_ANON_KEY: str = "" if _is_placeholder(_raw_supabase_anon) else _raw_supabase_anon
+    SUPABASE_SERVICE_ROLE_KEY: str = "" if _is_placeholder(_raw_supabase_service) else _raw_supabase_service
+    DB_MODE: str = os.getenv("ALTA_DB_MODE", "auto").strip().lower()
 
     # Signing secret for auth tokens & SHA-256 certificates
     _raw_cert_secret: str = os.getenv("CERTIFICATE_SIGNING_SECRET", "").strip()
@@ -88,7 +91,9 @@ class Settings:
 
     @property
     def supabase_enabled(self) -> bool:
-        return bool(self.SUPABASE_URL and self.SUPABASE_ANON_KEY)
+        if self.DB_MODE == "sqlite":
+            return False
+        return bool(self.SUPABASE_URL and self.SUPABASE_ANON_KEY and self.SUPABASE_SERVICE_ROLE_KEY)
 
     def service_status(self) -> dict:
         """Safe status summary (no secrets ever returned)."""
@@ -100,8 +105,8 @@ class Settings:
             runner_status = "simulated_fallback"
 
         return {
-            "database": "sqlite (local)",
-            "supabase_cloud": "configured" if self.supabase_enabled else "not_configured",
+            "database": "supabase_postgres" if self.supabase_enabled else "sqlite (local)",
+            "supabase_cloud": "active" if self.supabase_enabled else "not_configured",
             "gemini_ai": "live" if self.gemini_enabled else "fallback_mock",
             "gemini_model": self.GEMINI_MODEL if self.gemini_enabled else None,
             "code_runner": runner_status,

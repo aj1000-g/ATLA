@@ -9,6 +9,7 @@ Endpoints:
 from typing import Optional
 from fastapi import APIRouter, Depends, Header, HTTPException, status
 
+from config import settings
 from database import db_session, new_id, utc_now_iso
 from models import LoginRequest, SignupRequest
 from services.security_service import (
@@ -17,6 +18,7 @@ from services.security_service import (
     verify_auth_token,
     verify_password,
 )
+import supabase_store
 
 router = APIRouter(prefix="/api/auth", tags=["Auth"])
 
@@ -59,7 +61,48 @@ def _public_profile(row) -> dict:
 def signup(payload: SignupRequest):
     email = payload.email.strip().lower()
     base_username = (payload.username or email.split("@")[0]).strip().lower().replace(" ", "_")
+    full_name = payload.full_name.strip()
     now = utc_now_iso()
+
+    # Permanent cloud account via Supabase Auth when enabled
+    if settings.supabase_enabled:
+        try:
+            sb_user = supabase_store.auth_signup(email, payload.password, full_name, payload.preferred_language)
+            user_id = sb_user["id"]
+        except supabase_store.SupabaseError as exc:
+            if "already" in str(exc).lower() or "422" in str(exc):
+                raise HTTPException(status_code=409, detail="An account with this email already exists.")
+            raise HTTPException(status_code=502, detail=f"Cloud signup failed: {exc}")
+
+        with db_session() as conn:
+            # Fetch rows created automatically by handle_new_user() trigger in Supabase
+            sb_profiles = supabase_store.select_rows("profiles", f"id=eq.{user_id}&select=*")
+            username = sb_profiles[0]["username"] if sb_profiles else f"{base_username}_{user_id[:6]}"
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO profiles
+                (id, email, username, full_name, password_hash, preferred_language, created_at, updated_at)
+                VALUES (?, ?, ?, ?, '__SUPABASE_AUTH__', ?, ?, ?)
+                """,
+                (user_id, email, username, full_name, payload.preferred_language, now, now),
+            )
+            conn.execute(
+                "INSERT OR IGNORE INTO token_wallets (user_id, balance, lifetime_earned, updated_at) VALUES (?, 0, 0, ?)",
+                (user_id, now),
+            )
+            sb_enroll = supabase_store.select_rows("challenge_90_enrollments", f"user_id=eq.{user_id}&select=*")
+            enroll_id = sb_enroll[0]["id"] if sb_enroll else new_id()
+            enroll_start = str(sb_enroll[0].get("start_date") or "") if sb_enroll else ""
+            conn.execute(
+                "INSERT OR IGNORE INTO challenge_90_enrollments (id, user_id, start_date, created_at) VALUES (?, ?, COALESCE(NULLIF(?, ''), date('now')), ?)",
+                (enroll_id, user_id, enroll_start, now),
+            )
+            row = conn.execute("SELECT * FROM profiles WHERE id = ?", (user_id,)).fetchone()
+            supabase_store.sync_user_cloud_state(conn, user_id)
+
+        token = create_auth_token(user_id, email)
+        return {"user": _public_profile(row), "token": token, "error": None}
+
     user_id = new_id()
     pw_hash = hash_password(payload.password)
 
@@ -79,7 +122,7 @@ def signup(payload: SignupRequest):
             (id, email, username, full_name, password_hash, preferred_language, created_at, updated_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (user_id, email, username, payload.full_name.strip(), pw_hash, payload.preferred_language, now, now),
+            (user_id, email, username, full_name, pw_hash, payload.preferred_language, now, now),
         )
         # Day-1 honest wallet and 90-day enrollment
         conn.execute(
@@ -103,6 +146,41 @@ def signup(payload: SignupRequest):
 @router.post("/login")
 def login(payload: LoginRequest):
     email = payload.email.strip().lower()
+
+    if settings.supabase_enabled:
+        try:
+            sb_res = supabase_store.auth_login(email, payload.password)
+            sb_user = sb_res.get("user") or {}
+            user_id = sb_user["id"]
+        except supabase_store.SupabaseError:
+            raise HTTPException(status_code=401, detail="Invalid email or password.")
+
+        now = utc_now_iso()
+        with db_session() as conn:
+            row = conn.execute("SELECT * FROM profiles WHERE id = ?", (user_id,)).fetchone()
+            if not row:
+                sb_profiles = supabase_store.select_rows("profiles", f"id=eq.{user_id}&select=*")
+                sp = sb_profiles[0] if sb_profiles else {}
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO profiles
+                    (id, email, username, full_name, password_hash, preferred_language, level, current_xp, current_streak, longest_streak, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, '__SUPABASE_AUTH__', ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        user_id, email, sp.get("username", f"user_{user_id[:6]}"),
+                        sp.get("full_name", email.split("@")[0]),
+                        sp.get("preferred_language", "python"),
+                        int(sp.get("level") or 1), int(sp.get("current_xp") or 0),
+                        int(sp.get("current_streak") or 0), int(sp.get("longest_streak") or 0),
+                        sp.get("created_at") or now, now,
+                    ),
+                )
+                row = conn.execute("SELECT * FROM profiles WHERE id = ?", (user_id,)).fetchone()
+
+        token = create_auth_token(row["id"], row["email"])
+        return {"user": _public_profile(row), "token": token, "error": None}
+
     with db_session() as conn:
         row = conn.execute("SELECT * FROM profiles WHERE email = ?", (email,)).fetchone()
 
