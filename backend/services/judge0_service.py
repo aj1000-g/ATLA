@@ -10,6 +10,7 @@ Priority order (NEVER executes untrusted user code on this host machine!):
 
 import ast
 import json
+import re
 from typing import Any, Dict, List
 import urllib.error
 import urllib.parse
@@ -54,8 +55,157 @@ def execute_submission(
 
 
 # ============================================================================
-# 1. JDoodle Live Sandbox (Batched single-call Python/JS function harness)
+# 1. JDoodle Live Sandbox (Batched single-call Python & JS function harnesses)
 # ============================================================================
+def _parse_test_args(raw_in: str) -> List[Any]:
+    """
+    Safely parses problem test inputs like:
+      "nums=[2, 7, 11, 15], target=9" -> [[2, 7, 11, 15], 9]
+      "s='race a car'"                 -> ["race a car"]
+      "[2, 7, 11]"                     -> [[2, 7, 11]]
+    Uses ast.literal_eval only (zero code execution).
+    """
+    raw = str(raw_in or "").strip()
+    if not raw:
+        return []
+    try:
+        expr = ast.parse(f"_f({raw})", mode="eval").body
+        args = [ast.literal_eval(a) for a in expr.args]
+        kwargs = [ast.literal_eval(kw.value) for kw in expr.keywords]
+        return args + kwargs
+    except Exception:
+        try:
+            val = ast.literal_eval(raw)
+            return [val]
+        except Exception:
+            return [raw]
+
+
+def _find_js_function_name(user_code: str) -> str:
+    """Finds the entry function name in student JavaScript code."""
+    patterns = [
+        r"\bfunction\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\(",
+        r"\b(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][A-Za-z0-9_$]*)\s*=>",
+        r"\b(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*function\s*\(",
+    ]
+    found: List[str] = []
+    for pat in patterns:
+        for m in re.finditer(pat, user_code):
+            name = m.group(1)
+            if not name.startswith("_alta_"):
+                found.append(name)
+    return found[-1] if found else ""
+
+
+def _build_javascript_harness(user_code: str, all_tests: List[dict]) -> str:
+    fn_name = _find_js_function_name(user_code)
+    prepared_tests = [
+        {"args": _parse_test_args(t.get("input", "")), "expected": str(t.get("expected", "")).strip()}
+        for t in all_tests
+    ]
+    tests_json = json.dumps(prepared_tests)
+    fn_expr = fn_name if fn_name else "null"
+    return (
+        f"{user_code}\n\n"
+        "// --- ALTA SERVER TEST HARNESS ---\n"
+        f"const _ALTA_TESTS = {tests_json};\n"
+        f"const _altaFn = (typeof {fn_expr} === 'function') ? {fn_expr} : null;\n"
+        "function _altaNorm(v) {\n"
+        "  if (typeof v === 'boolean') return v ? 'true' : 'false';\n"
+        "  if (v !== null && typeof v === 'object') return JSON.stringify(v);\n"
+        "  return String(v).trim();\n"
+        "}\n"
+        "function _altaNormExpected(s) {\n"
+        "  const txt = String(s).trim();\n"
+        "  if (txt.toLowerCase() === 'true') return 'true';\n"
+        "  if (txt.toLowerCase() === 'false') return 'false';\n"
+        "  try { return _altaNorm(JSON.parse(txt.replace(/'/g, '\"'))); } catch (_) { return txt; }\n"
+        "}\n"
+        "const _altaOut = [];\n"
+        "for (let _i = 0; _i < _ALTA_TESTS.length; _i++) {\n"
+        "  const _t = _ALTA_TESTS[_i];\n"
+        "  try {\n"
+        "    if (!_altaFn) throw new Error('No function defined.');\n"
+        "    const _res = _altaFn(..._t.args);\n"
+        "    const _actual = _altaNorm(_res);\n"
+        "    const _expected = _altaNormExpected(_t.expected);\n"
+        "    _altaOut.push({ i: _i, passed: _actual === _expected, actual: _actual, error: null });\n"
+        "  } catch (_e) {\n"
+        "    _altaOut.push({ i: _i, passed: false, actual: '', error: `${_e.name}: ${_e.message}` });\n"
+        "  }\n"
+        "}\n"
+        "console.log('__ALTA_RESULTS__:' + JSON.stringify(_altaOut));\n"
+    )
+
+
+def _parse_harness_output(
+    raw_out: str,
+    public_tests: List[dict],
+    all_tests: List[dict],
+    time_ms: int,
+    mem_kb: int,
+) -> Dict[str, Any]:
+    marker = "__ALTA_RESULTS__:"
+    if marker in raw_out:
+        json_part = raw_out.split(marker, 1)[1].strip().splitlines()[0]
+        parsed = json.loads(json_part)
+        results = []
+        overall_passed = True
+        for item in parsed:
+            idx = int(item["i"])
+            is_hidden = idx >= len(public_tests)
+            test = all_tests[idx]
+            ok = bool(item["passed"])
+            if not ok:
+                overall_passed = False
+            results.append({
+                "testCaseIndex": idx + 1,
+                "isHidden": is_hidden,
+                "passed": ok,
+                "input": "[Hidden Server Test]" if is_hidden else test.get("input"),
+                "expected": "[Hidden]" if is_hidden else test.get("expected"),
+                "actual": (
+                    ("[Passed]" if ok else "[Mismatch on Hidden Test]")
+                    if is_hidden
+                    else item.get("actual", "")
+                ),
+                "error": item.get("error"),
+                "timeMs": time_ms,
+            })
+        return {
+            "verdict": "accepted" if overall_passed else "wrong_answer",
+            "allPassed": overall_passed,
+            "executionMode": "jdoodle_live",
+            "totalTests": len(all_tests),
+            "passedTests": sum(1 for r in results if r["passed"]),
+            "executionTimeMs": time_ms,
+            "memoryUsedKb": mem_kb,
+            "testResults": results,
+        }
+
+    return {
+        "verdict": "compilation_error",
+        "allPassed": False,
+        "executionMode": "jdoodle_live",
+        "totalTests": len(all_tests),
+        "passedTests": 0,
+        "executionTimeMs": time_ms,
+        "memoryUsedKb": mem_kb,
+        "testResults": [
+            {
+                "testCaseIndex": 1,
+                "isHidden": False,
+                "passed": False,
+                "input": all_tests[0].get("input") if all_tests else "",
+                "expected": all_tests[0].get("expected") if all_tests else "",
+                "actual": "",
+                "error": raw_out.strip() or "Execution error",
+                "timeMs": time_ms,
+            }
+        ],
+    }
+
+
 def _build_python_harness(user_code: str, all_tests: List[dict]) -> str:
     tests_json = json.dumps(all_tests)
     return (
@@ -145,68 +295,17 @@ def _execute_via_jdoodle(
             raw_out = str(resp.get("output") or "")
             time_ms = int(float(resp.get("cpuTime") or 0) * 1000)
             mem_kb = int(float(resp.get("memory") or 0))
+            return _parse_harness_output(raw_out, public_tests, all_tests, time_ms, mem_kb)
 
-            if marker in raw_out:
-                json_part = raw_out.split(marker, 1)[1].strip().splitlines()[0]
-                parsed = json.loads(json_part)
-                results = []
-                overall_passed = True
-                for item in parsed:
-                    idx = int(item["i"])
-                    is_hidden = idx >= len(public_tests)
-                    test = all_tests[idx]
-                    ok = bool(item["passed"])
-                    if not ok:
-                        overall_passed = False
-                    results.append({
-                        "testCaseIndex": idx + 1,
-                        "isHidden": is_hidden,
-                        "passed": ok,
-                        "input": "[Hidden Server Test]" if is_hidden else test.get("input"),
-                        "expected": "[Hidden]" if is_hidden else test.get("expected"),
-                        "actual": (
-                            ("[Passed]" if ok else "[Mismatch on Hidden Test]")
-                            if is_hidden
-                            else item.get("actual", "")
-                        ),
-                        "error": item.get("error"),
-                        "timeMs": time_ms,
-                    })
-                return {
-                    "verdict": "accepted" if overall_passed else "wrong_answer",
-                    "allPassed": overall_passed,
-                    "executionMode": "jdoodle_live",
-                    "totalTests": len(all_tests),
-                    "passedTests": sum(1 for r in results if r["passed"]),
-                    "executionTimeMs": time_ms,
-                    "memoryUsedKb": mem_kb,
-                    "testResults": results,
-                }
+        if language == "javascript":
+            script = _build_javascript_harness(code, all_tests)
+            resp = _call_jdoodle(script, "javascript")
+            raw_out = str(resp.get("output") or "")
+            time_ms = int(float(resp.get("cpuTime") or 0) * 1000)
+            mem_kb = int(float(resp.get("memory") or 0))
+            return _parse_harness_output(raw_out, public_tests, all_tests, time_ms, mem_kb)
 
-            # Compilation / Syntax error before harness ran
-            return {
-                "verdict": "compilation_error",
-                "allPassed": False,
-                "executionMode": "jdoodle_live",
-                "totalTests": len(all_tests),
-                "passedTests": 0,
-                "executionTimeMs": time_ms,
-                "memoryUsedKb": mem_kb,
-                "testResults": [
-                    {
-                        "testCaseIndex": 1,
-                        "isHidden": False,
-                        "passed": False,
-                        "input": all_tests[0].get("input") if all_tests else "",
-                        "expected": all_tests[0].get("expected") if all_tests else "",
-                        "actual": "",
-                        "error": raw_out.strip() or "Execution error",
-                        "timeMs": time_ms,
-                    }
-                ],
-            }
-
-        # Non-Python languages: direct stdin/stdout execution per test
+        # C++ / Java: direct stdin/stdout execution per test
         results = []
         overall_passed = True
         max_time_ms = 0
