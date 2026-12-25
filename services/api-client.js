@@ -232,5 +232,6 @@ const ALTA_API_CLIENT = {
 };
 
 if (typeof window !== "undefined") {
+  window.ALTA_API_CLIENT = ALTA_API_CLIENT;
   ALTA_API_CLIENT.init();
 }

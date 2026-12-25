@@ -239,3 +239,7 @@ const ALTA_DATA = {
     { id: "single-number", title: "Single Number", difficulty: "Introductory", description: "Every element appears twice except one — return the unique element." }
   ]
 };
+
+if (typeof window !== "undefined") {
+  window.ALTA_DATA = ALTA_DATA;
+}

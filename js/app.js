@@ -759,6 +759,11 @@ const ALTA_APP = {
   }
 };
 
+// Expose globally so inline handlers and window.ALTA_APP checks work reliably
+if (typeof window !== 'undefined') {
+  window.ALTA_APP = ALTA_APP;
+}
+
 // Auto-run on DOM Ready (supports both direct file loading and async initialization)
 if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', () => {

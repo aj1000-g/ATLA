@@ -393,3 +393,7 @@ const ALTA_GAMES = {
     }
   }
 };
+
+if (typeof window !== 'undefined') {
+  window.ALTA_GAMES = ALTA_GAMES;
+}

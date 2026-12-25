@@ -628,3 +628,7 @@ const ALTA_AI = {
     chatBox.scrollTop = chatBox.scrollHeight;
   }
 };
+
+if (typeof window !== "undefined") {
+  window.ALTA_AI = ALTA_AI;
+}
