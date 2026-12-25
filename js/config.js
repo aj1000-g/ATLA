@@ -12,5 +12,5 @@ const _isLocalHost =
 window.ENV = {
   VITE_SERVER_API_URL: _isLocalHost
     ? "http://127.0.0.1:8000/api"
-    : "https://alta-backend.onrender.com/api"
+    : "https://alta-backend-mv6i.onrender.com/api"
 };
