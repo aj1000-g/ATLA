@@ -223,119 +223,25 @@ const ALTA_DATA = {
   // Honest empty wallet for new user
   tokenTransactions: [],
 
+  // Public catalog metadata ONLY (zero reference solutions, checkpoints, or hidden tests)
   problemsCatalog: [
     {
       id: "two-sum",
       title: "Two Sum",
-      difficulty: "Easy / Medium Logic",
-      description: "Given an array of integers nums and an integer target, return indices of the two numbers such that they add up to target. You may assume each input has exactly one solution, and you may not use the same element twice.",
-      examples: [
-        { input: "nums = [2,7,11,15], target = 9", output: "[0,1]", explanation: "Because nums[0] + nums[1] == 9, we return [0, 1]." },
-        { input: "nums = [3,2,4], target = 6", output: "[1,2]" }
-      ],
-      constraints: ["2 <= nums.length <= 10^4", "-10^9 <= nums[i] <= 10^9", "Exactly one valid answer exists."],
-      diagnosticQuestions: [
-        {
-          id: "diag-1",
-          aiPrompt: "Hi Alex! Let's examine Two Sum. Suppose we have `nums = [2, 7, 11, 15]` and `target = 9`. How would your intuition search for the pair without writing any complex code first?",
-          suggestedAnswers: [
-            "Check every pair using two nested loops (compare each item with every other item).",
-            "Calculate what each number needs (complement = target - num) and check if we saw it before.",
-            "Sort the array first and use two pointers moving inwards."
-          ]
-        },
-        {
-          id: "diag-2",
-          aiPrompt: "Great observation! If you choose the nested loops approach, what is the time complexity as the array grows to 10,000 numbers?",
-          suggestedAnswers: [
-            "It will take O(N^2) time because for each element we scan the rest of the array.",
-            "It will take O(N) linear time because it's only one array.",
-            "It will take O(log N) time because pairs cancel out."
-          ]
-        },
-        {
-          id: "diag-3",
-          aiPrompt: "Spot on! Quadratic O(N^2) becomes slow. To get O(N), we want instant lookup. What data structure lets us check 'have we seen the needed number before' in O(1) average time?",
-          suggestedAnswers: [
-            "A Hash Map (dictionary) mapping the number to its index.",
-            "A Queue where we dequeue numbers one by one.",
-            "A Linked List storing elements sequentially."
-          ]
-        }
-      ],
-      // All 3 foundational tasks start as uncompleted
-      foundationalTasks: [
-        {
-          id: "task-1",
-          title: "Single Pass Array Traversal",
-          skill: "Array Iteration & Index Access",
-          difficulty: "Introductory",
-          description: "Write a function that iterates through `nums` and returns a list of tuples `(index, value)` so you are comfortable tracking both where an element sits and what it contains.",
-          starterCode: "def track_indices(nums):\n    # Write your loop here\n    # Return a list of (index, val) pairs\n    result = []\n    for i in range(len(nums)):\n        result.append((i, nums[i]))\n    return result",
-          testCases: [
-            { input: "[2, 7, 11]", expected: "[(0, 2), (1, 7), (2, 11)]" }
-          ],
-          completed: false
-        },
-        {
-          id: "task-2",
-          title: "Complement Calculation Logic",
-          skill: "Mathematical Invariants",
-          difficulty: "Introductory",
-          description: "Given a `target` and a current number `x`, write a function to calculate the required complement `target - x` and check if it exists in a provided lookup set.",
-          starterCode: "def find_complement(x, target, seen_set):\n    needed = target - x\n    # Check if needed is in seen_set\n    return needed in seen_set",
-          testCases: [
-            { input: "x=7, target=9, seen_set={2, 5}", expected: "True" },
-            { input: "x=11, target=9, seen_set={2, 5}", expected: "False" }
-          ],
-          completed: false
-        },
-        {
-          id: "task-3",
-          title: "Hash Map Value-to-Index Storage",
-          skill: "Hash Map Construction",
-          difficulty: "Foundational",
-          description: "Build an active hash map as you traverse. If the complement is in the map, return both indices; otherwise store the current number's index.",
-          starterCode: "def solve_pair_hash(nums, target):\n    lookup = {} # maps num -> index\n    for i, num in enumerate(nums):\n        complement = target - num\n        if complement in lookup:\n            return [lookup[complement], i]\n        lookup[num] = i\n    return []",
-          testCases: [
-            { input: "nums=[2, 7, 11, 15], target=9", expected: "[0, 1]" },
-            { input: "nums=[3, 2, 4], target=6", expected: "[1, 2]" }
-          ],
-          completed: false
-        }
-      ],
-      progressiveHints: [
-        {
-          stage: 1,
-          type: "Conceptual Hint",
-          badge: "Mental Model",
-          text: "Instead of searching forward for every number, flip the mental model: as you walk forward, ask 'Did I already encounter the number that adds up to target with me?'"
-        },
-        {
-          stage: 2,
-          type: "Directional Hint",
-          badge: "Data Structure Strategy",
-          text: "To answer that question in O(1) time instead of re-scanning the array, remember what you have seen using a Hash Map (Python dict or JS Map)."
-        },
-        {
-          stage: 3,
-          type: "Logic Hint",
-          badge: "Key-Value Relationship",
-          text: "What should be the key and what should be the value in your hash map? Key = the number value itself (for quick search), Value = the index where it occurred."
-        },
-        {
-          stage: 4,
-          type: "Pseudocode Hint",
-          badge: "Algorithm Skeleton",
-          text: "1. Initialize empty hash map `seen`.\n2. Loop `i` and `num` through `nums`:\n    `diff = target - num`\n    if `diff` in `seen`: return `[seen[diff], i]`\n    `seen[num] = i`\n3. Return empty list if no pair found."
-        },
-        {
-          stage: 5,
-          type: "Full Solution (Last Resort)",
-          badge: "Reference Code",
-          text: "class Solution:\n    def twoSum(self, nums: list[int], target: int) -> list[int]:\n        seen = {}\n        for idx, val in enumerate(nums):\n            diff = target - val\n            if diff in seen:\n                return [seen[diff], idx]\n            seen[val] = idx\n        return []"
-        }
-      ]
+      difficulty: "Foundational",
+      description: "Given an array of integers nums and an integer target, return indices of the two numbers such that they add up to target. You may not use the same element twice."
+    },
+    {
+      id: "valid-palindrome",
+      title: "Valid Palindrome",
+      difficulty: "Introductory",
+      description: "Given a string s, return true if it is a palindrome after converting all uppercase letters into lowercase and removing non-alphanumeric characters."
+    },
+    {
+      id: "best-time-to-buy-sell-stock",
+      title: "Best Time to Buy and Sell Stock",
+      difficulty: "Foundational",
+      description: "Given an array prices where prices[i] is the stock price on day i, maximize profit by choosing one day to buy and a future day to sell."
     }
   ]
 };

@@ -3,6 +3,14 @@
 .env.local
 *.log
 
+# Python & Local SQLite Database
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+*.db
+*.sqlite3
+
 # Operating System Files
 Thumbs.db
 Desktop.ini

@@ -26,6 +26,7 @@ const ALTA_APP = {
 
     // Initialize sub-engines
     if (window.ALTA_AI) ALTA_AI.init();
+    this.restoreAuthSession();
     if (window.ALTA_GAMES) {
       setTimeout(() => {
         ALTA_GAMES.loopRunner.init('loopRunnerCanvas');
@@ -104,6 +105,62 @@ const ALTA_APP = {
     if (sidebarUserRole) sidebarUserRole.textContent = `Level ${user.level} • ${user.levelTitle}`;
     if (sidebarXpLabel) sidebarXpLabel.textContent = `${user.xp} / ${user.xpToNext} XP`;
     if (sidebarXpBar) sidebarXpBar.style.width = `${(user.xp / user.xpToNext) * 100}%`;
+    this.updatePortalAuthButton();
+  },
+
+  isAuthenticated: function() {
+    return Boolean(window.ALTA_API_CLIENT && ALTA_API_CLIENT.config.authToken);
+  },
+
+  updatePortalAuthButton: function() {
+    const btn = document.getElementById('portalAuthBtn');
+    if (!btn) return;
+    if (this.isAuthenticated()) {
+      btn.textContent = 'Logout';
+      btn.className = 'px-3 py-1.5 rounded-full bg-slate-800 hover:bg-rose-950/60 border border-white/10 hover:border-rose-500/40 text-slate-300 hover:text-rose-300 text-xs font-bold transition-all cursor-pointer';
+    } else {
+      btn.textContent = 'Login';
+      btn.className = 'px-3 py-1.5 rounded-full bg-violet-600/30 hover:bg-violet-600/50 border border-violet-500/40 text-violet-200 text-xs font-bold transition-all cursor-pointer';
+    }
+  },
+
+  handlePortalAuthButton: function() {
+    if (this.isAuthenticated()) {
+      ALTA_API_CLIENT.setToken('');
+      this.updatePortalAuthButton();
+      alert('Logged out successfully.');
+    } else if (typeof openAuthModal === 'function') {
+      openAuthModal('login');
+    }
+  },
+
+  applyAuthenticatedUser: function(user, wallet) {
+    if (!user) return;
+    ALTA_DATA.user.name = user.fullName || user.username || ALTA_DATA.user.name;
+    ALTA_DATA.user.username = '@' + (user.username || 'learner');
+    ALTA_DATA.user.email = user.email || ALTA_DATA.user.email;
+    ALTA_DATA.user.level = user.level || 1;
+    ALTA_DATA.user.xp = user.currentXp || 0;
+    ALTA_DATA.user.streak = user.currentStreak || 0;
+    ALTA_DATA.user.tokens = wallet && typeof wallet.balance === 'number' ? wallet.balance : ALTA_DATA.user.tokens;
+    this.renderHeaderUserInfo();
+    this.renderOverview();
+  },
+
+  restoreAuthSession: async function() {
+    if (!window.ALTA_API_CLIENT) return;
+    await ALTA_API_CLIENT.init();
+    if (!ALTA_API_CLIENT.config.authToken) {
+      this.updatePortalAuthButton();
+      return;
+    }
+    const me = await ALTA_API_CLIENT.auth.me();
+    if (me && me.user) {
+      this.applyAuthenticatedUser(me.user, me.wallet);
+    } else {
+      ALTA_API_CLIENT.setToken('');
+      this.updatePortalAuthButton();
+    }
   },
 
   // Main Navigation Controller

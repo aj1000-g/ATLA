@@ -1,203 +1,236 @@
 /**
  * ALTA - Unified Frontend API Client
- * Connects the UI to live Supabase backend & server endpoints.
- * Includes graceful offline/fallback mode so UI remains completely functional before credentials are set.
+ * Connects the UI to the FastAPI backend.
+ * SECURITY: Offline mode NEVER contains or returns reference solutions,
+ * scoring checkpoints, hidden tests, or fake unlock statuses.
  */
 
 const ALTA_API_CLIENT = {
   config: {
-    supabaseUrl: window.ENV?.VITE_SUPABASE_URL || "https://your-project.supabase.co",
+    supabaseUrl: window.ENV?.VITE_SUPABASE_URL || "",
     supabaseAnonKey: window.ENV?.VITE_SUPABASE_ANON_KEY || "",
-    serverApiUrl: window.ENV?.VITE_SERVER_API_URL || "/api",
-    useLiveBackend: false // Toggled to true when credentials are provided
+    serverApiUrl: window.ENV?.VITE_SERVER_API_URL || "http://127.0.0.1:8000/api",
+    useLiveBackend: false,
+    authToken: localStorage.getItem("alta_auth_token") || ""
   },
 
-  /**
-   * Initializes backend connection or graceful mock adapter
-   */
-  init: function() {
-    if (this.config.supabaseAnonKey && this.config.supabaseAnonKey !== "") {
-      this.config.useLiveBackend = true;
-      console.log("[ALTA API Client] Live Supabase backend mode enabled.");
-    } else {
-      console.log("[ALTA API Client] Running in standalone deterministic mode (offline ready).");
+  _headers: function() {
+    const headers = { "Content-Type": "application/json" };
+    if (this.config.authToken) {
+      headers["Authorization"] = `Bearer ${this.config.authToken}`;
+    }
+    return headers;
+  },
+
+  _offlineError: function(feature = "This feature") {
+    return {
+      ok: false,
+      offline: true,
+      status: 0,
+      error: `${feature} requires the live ALTA backend server (http://127.0.0.1:8000). Start the server and log in to continue.`
+    };
+  },
+
+  _request: async function(path, options = {}, feature = "Request") {
+    if (!this.config.useLiveBackend) {
+      return this._offlineError(feature);
+    }
+    try {
+      const res = await fetch(`${this.config.serverApiUrl}${path}`, {
+        ...options,
+        headers: { ...this._headers(), ...(options.headers || {}) }
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return {
+          ok: false,
+          status: res.status,
+          error: data.detail || data.error || `HTTP ${res.status}`,
+          data
+        };
+      }
+      return { ok: true, status: res.status, data };
+    } catch (err) {
+      return { ok: false, offline: true, status: 0, error: err.message };
     }
   },
 
-  // 1. AUTHENTICATION MODULE
+  setToken: function(token) {
+    this.config.authToken = token || "";
+    if (token) {
+      localStorage.setItem("alta_auth_token", token);
+    } else {
+      localStorage.removeItem("alta_auth_token");
+    }
+  },
+
+  init: async function() {
+    try {
+      const res = await fetch(`${this.config.serverApiUrl}/health`, { method: "GET" });
+      if (res.ok) {
+        const health = await res.json();
+        this.config.useLiveBackend = true;
+        console.log("[ALTA API Client] Live FastAPI backend connected:", health.services);
+        return true;
+      }
+    } catch (_) {
+      // Backend offline
+    }
+    this.config.useLiveBackend = false;
+    console.log("[ALTA API Client] Backend offline. AI discussion, scoring, and unlocks remain strictly locked.");
+    return false;
+  },
+
+  // 1. AUTHENTICATION
   auth: {
     async login(email, password) {
-      if (!ALTA_API_CLIENT.config.useLiveBackend) {
-        return { user: { id: "mock-user-1", email, name: "Alex Johnson" }, error: null };
-      }
-      try {
-        const res = await fetch(`${ALTA_API_CLIENT.config.supabaseUrl}/auth/v1/token?grant_type=password`, {
-          method: "POST",
-          headers: {
-            "apikey": ALTA_API_CLIENT.config.supabaseAnonKey,
-            "Content-Type": "application/json"
-          },
-          body: JSON.stringify({ email, password })
-        });
-        const data = await res.json();
-        return { user: data.user, session: data.access_token, error: data.error_description || null };
-      } catch (err) {
-        return { user: null, error: err.message };
-      }
+      const r = await ALTA_API_CLIENT._request("/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ email, password })
+      }, "Login");
+      if (!r.ok) return { user: null, error: r.error };
+      if (r.data.token) ALTA_API_CLIENT.setToken(r.data.token);
+      return { user: r.data.user, token: r.data.token, error: null };
     },
 
     async signup(email, password, fullName) {
-      if (!ALTA_API_CLIENT.config.useLiveBackend) {
-        return { user: { id: "mock-user-1", email, name: fullName }, error: null };
-      }
-      // Supabase signup request
-      return { user: { email, name: fullName }, error: null };
+      const r = await ALTA_API_CLIENT._request("/auth/signup", {
+        method: "POST",
+        body: JSON.stringify({ email, password, full_name: fullName })
+      }, "Signup");
+      if (!r.ok) return { user: null, error: r.error };
+      if (r.data.token) ALTA_API_CLIENT.setToken(r.data.token);
+      return { user: r.data.user, token: r.data.token, error: null };
+    },
+
+    async me() {
+      if (!ALTA_API_CLIENT.config.authToken) return null;
+      const r = await ALTA_API_CLIENT._request("/auth/me", { method: "GET" }, "Profile");
+      return r.ok ? r.data : null;
     }
   },
 
-  // 2. AI DIAGNOSTIC & MENTORSHIP MODULE
+  // 2. PROBLEMS, STATE, SOLUTION & WALKTHROUGH
+  problems: {
+    async search(query = "") {
+      const q = encodeURIComponent(query || "");
+      return ALTA_API_CLIENT._request(`/problems${q ? `?q=${q}` : ""}`, { method: "GET" }, "Problem search");
+    },
+
+    async get(problemId) {
+      return ALTA_API_CLIENT._request(`/problems/${encodeURIComponent(problemId)}`, { method: "GET" }, "Problem details");
+    },
+
+    async getState(problemId) {
+      return ALTA_API_CLIENT._request(`/problems/${encodeURIComponent(problemId)}/state`, { method: "GET" }, "Problem state");
+    },
+
+    async getSolution(problemId, language = "python") {
+      return ALTA_API_CLIENT._request(
+        `/problems/${encodeURIComponent(problemId)}/solution?language=${encodeURIComponent(language)}`,
+        { method: "GET" },
+        "Reference solution"
+      );
+    },
+
+    async getWalkthrough(problemId) {
+      return ALTA_API_CLIENT._request(
+        `/problems/${encodeURIComponent(problemId)}/walkthrough`,
+        { method: "GET" },
+        "Guided walkthrough"
+      );
+    }
+  },
+
+  sessions: {
+    async create(problemId, initialLevel = "beginner") {
+      return ALTA_API_CLIENT._request("/sessions", {
+        method: "POST",
+        body: JSON.stringify({ problem_id: problemId, initial_level: initialLevel.toLowerCase() })
+      }, "Learning session");
+    }
+  },
+
+  // 3. AI DIAGNOSTIC, PRACTICE ROUNDS & HINTS
   ai: {
-    async requestDiagnosticQuestion(problemTitle, userHistory = []) {
-      if (!ALTA_API_CLIENT.config.useLiveBackend) {
-        return {
-          aiPrompt: `In ${problemTitle}, what time complexity would two nested loops produce?`,
-          suggestedAnswers: [
-            "O(N^2) quadratic time, creating a bottleneck as input grows.",
-            "O(N) linear time.",
-            "O(log N) logarithmic time."
-          ],
-          detectedCognitiveGap: "Brute-force nested loops"
-        };
-      }
-      const res = await fetch(`${ALTA_API_CLIENT.config.serverApiUrl}/ai/diagnostic`, {
+    async requestDiagnosticQuestion(problemId, userHistory = [], sessionId = null, step = 1, finalize = false) {
+      return ALTA_API_CLIENT._request("/ai/diagnostic", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ problemTitle, userHistory })
-      });
-      return await res.json();
+        body: JSON.stringify({ problemId, userHistory, sessionId, step, finalize })
+      }, "Logic discussion");
     },
 
-    async fetchPersonalizedTasks(sessionId, problemTitle) {
-      if (!ALTA_API_CLIENT.config.useLiveBackend) {
-        return [
-          {
-            id: "task-1",
-            title: "Single Pass Array Traversal",
-            skill: "Array Indexing & Iteration",
-            difficulty: "Introductory",
-            completed: true
-          },
-          {
-            id: "task-2",
-            title: "Complement Calculation Invariant",
-            skill: "Mathematical Invariant Checks",
-            difficulty: "Introductory",
-            completed: true
-          },
-          {
-            id: "task-3",
-            title: "Hash Map Value-to-Index Storage",
-            skill: "O(1) Hash Map Memory",
-            difficulty: "Foundational",
-            completed: false
-          }
-        ];
-      }
-      const res = await fetch(`${ALTA_API_CLIENT.config.serverApiUrl}/ai/tasks?sessionId=${sessionId}`);
-      return await res.json();
+    async generatePracticeRound(problemId, sessionId = null, language = "python", weakPoints = []) {
+      return ALTA_API_CLIENT._request("/ai/practice-round", {
+        method: "POST",
+        body: JSON.stringify({ problemId, sessionId, language: language.toLowerCase(), weakPoints })
+      }, "Practice Round generation");
     },
 
-    async requestProgressiveHint(problemId, currentStage) {
-      const res = await fetch(`${ALTA_API_CLIENT.config.serverApiUrl}/ai/hint`, {
+    async requestProgressiveHint(problemId, stage, codeAttempt = "", sessionId = null) {
+      return ALTA_API_CLIENT._request("/ai/hint", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ problemId, stage: currentStage + 1 })
-      });
-      return await res.json();
+        body: JSON.stringify({ problemId, stage, codeAttempt, sessionId })
+      }, "Hints");
     }
   },
 
-  // 3. CODE EXECUTION (Judge0 Isolated Sandbox)
+  // 4. CODE EXECUTION & SCORING
   runner: {
-    async executeCode(code, language, taskId, isOriginalProblem = false) {
-      if (!ALTA_API_CLIENT.config.useLiveBackend) {
-        // Safe simulated response with realistic telemetry
-        return {
-          verdict: "accepted",
-          allPassed: true,
-          executionTimeMs: 48,
-          memoryUsedKb: 15400,
-          testResults: [
-            { caseIndex: 1, passed: true, actual: "[0, 1]", isHidden: false },
-            { caseIndex: 2, passed: true, actual: "[1, 2]", isHidden: false },
-            { caseIndex: 3, passed: true, actual: "[Hidden Test Passed]", isHidden: true }
-          ]
-        };
-      }
-      const res = await fetch(`${ALTA_API_CLIENT.config.serverApiUrl}/code/execute`, {
+    async executePracticeTask(code, language, taskId, sessionId = null) {
+      return ALTA_API_CLIENT._request("/code/execute", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code, language, taskId, isOriginalProblem })
-      });
-      return await res.json();
+        body: JSON.stringify({
+          code,
+          language: language.toLowerCase(),
+          taskId,
+          sessionId,
+          isOriginalProblem: false
+        })
+      }, "Practice task verification");
+    },
+
+    async submitOriginalProblem(code, language, problemId, sessionId = null, hintsUsedCount = 0) {
+      return ALTA_API_CLIENT._request("/code/execute", {
+        method: "POST",
+        body: JSON.stringify({
+          code,
+          language: language.toLowerCase(),
+          problemId,
+          sessionId,
+          isOriginalProblem: true,
+          hintsUsedCount
+        })
+      }, "Original problem scoring");
     }
   },
 
-  // 4. UNLOCK & GAMIFICATION SECURITY
+  // 5. UNLOCK & GAMIFICATION
   security: {
     async verifyOriginalUnlock(sessionId, problemId) {
-      if (!ALTA_API_CLIENT.config.useLiveBackend) {
-        return { unlocked: true, reason: null };
-      }
-      const res = await fetch(`${ALTA_API_CLIENT.config.serverApiUrl}/unlock/verify`, {
+      return ALTA_API_CLIENT._request("/unlock/verify", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ sessionId, problemId })
-      });
-      return await res.json();
-    },
-
-    async claimSolveRewards(submissionId, problemId, hintsUsed) {
-      if (!ALTA_API_CLIENT.config.useLiveBackend) {
-        const tokensAwarded = hintsUsed === 0 ? 75 : Math.max(30, 50 - (hintsUsed * 5));
-        return { success: true, tokensAwarded, newBalance: 1450 + tokensAwarded };
-      }
-      const res = await fetch(`${ALTA_API_CLIENT.config.serverApiUrl}/gamification/award`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ submissionId, problemId, hintsUsed })
-      });
-      return await res.json();
+      }, "Unlock check");
     }
   },
 
-  // 5. CERTIFICATE ISSUANCE & VERIFICATION
+  // 6. CERTIFICATES
   certificates: {
     async checkEligibility() {
-      if (!ALTA_API_CLIENT.config.useLiveBackend) {
-        return { eligible: true, status: "eligible", activeDays: 78, independentRate: 84.2 };
-      }
-      const res = await fetch(`${ALTA_API_CLIENT.config.serverApiUrl}/certificates/check`);
-      return await res.json();
+      return ALTA_API_CLIENT._request("/certificates/check", { method: "GET" }, "Certificate check");
     },
 
     async verifyCertificateByNumber(certificateNumber) {
-      if (!ALTA_API_CLIENT.config.useLiveBackend) {
-        return {
-          valid: true,
-          recipient: "Alex Johnson",
-          curriculum: "Algorithmic Logic & Thinking Architecture (90-Day Challenge)",
-          issueDate: "November 2026",
-          hash: "sha256-verified-849201"
-        };
-      }
-      const res = await fetch(`${ALTA_API_CLIENT.config.serverApiUrl}/certificates/verify/${certificateNumber}`);
-      return await res.json();
+      return ALTA_API_CLIENT._request(
+        `/certificates/verify/${encodeURIComponent(certificateNumber)}`,
+        { method: "GET" },
+        "Certificate verification"
+      );
     }
   }
 };
 
-// Auto initialize on load
-if (typeof window !== 'undefined') {
+if (typeof window !== "undefined") {
   ALTA_API_CLIENT.init();
 }
