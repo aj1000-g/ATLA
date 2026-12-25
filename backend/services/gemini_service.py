@@ -7,11 +7,15 @@ ALTA Backend - Fail-Closed Gemini AI Service
 
 import json
 import re
+import time
 from typing import Any, Dict, List, Optional
 import urllib.error
 import urllib.request
 
 from config import settings
+
+RETRYABLE_HTTP_CODES = {429, 500, 502, 503, 504}
+FALLBACK_MODELS = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
 
 
 class GeminiServiceError(RuntimeError):
@@ -47,15 +51,53 @@ def _extract_json(text: str) -> dict:
     return parsed
 
 
-def _call_gemini(prompt: str, system_instruction: str = "", timeout: int = 25) -> str:
-    """Calls Gemini generateContent REST API. Never returns fake fallback content."""
-    if not settings.gemini_enabled:
-        raise GeminiServiceError("GEMINI_API_KEY is not configured on the server.")
+def _candidate_models() -> List[str]:
+    models = [settings.GEMINI_MODEL]
+    for m in FALLBACK_MODELS:
+        if m not in models:
+            models.append(m)
+    return models
 
+
+def _call_gemini_once(
+    model_name: str, payload: Dict[str, Any], timeout: int = 20
+) -> str:
     url = (
         f"https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{settings.GEMINI_MODEL}:generateContent?key={settings.GEMINI_API_KEY}"
+        f"{model_name}:generateContent?key={settings.GEMINI_API_KEY}"
     )
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+
+    candidates = data.get("candidates") or []
+    if not candidates:
+        raise GeminiServiceError(f"Gemini ({model_name}) returned no candidates.")
+    parts = candidates[0].get("content", {}).get("parts") or []
+    text = "".join(part.get("text", "") for part in parts).strip()
+    if not text:
+        raise GeminiServiceError(f"Gemini ({model_name}) returned empty output.")
+    return text
+
+
+def _call_gemini(
+    prompt: str,
+    system_instruction: str = "",
+    timeout: int = 20,
+    max_retries_per_model: int = 2,
+) -> str:
+    """
+    Calls Gemini generateContent REST API with automatic retry (exponential backoff)
+    and fast model fallback on transient spikes (429/500/502/503/504/timeout).
+    Remains strictly FAIL-CLOSED: if all attempts fail, raises GeminiServiceError.
+    """
+    if not settings.gemini_enabled:
+        raise GeminiServiceError("GEMINI_API_KEY is not configured on the server.")
 
     payload: Dict[str, Any] = {
         "contents": [{"role": "user", "parts": [{"text": prompt}]}],
@@ -67,29 +109,29 @@ def _call_gemini(prompt: str, system_instruction: str = "", timeout: int = 25) -
     if system_instruction:
         payload["systemInstruction"] = {"parts": [{"text": system_instruction}]}
 
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="ignore")[:240]
-        raise GeminiServiceError(f"Gemini HTTP {exc.code}: {detail}") from exc
-    except (urllib.error.URLError, TimeoutError, ValueError) as exc:
-        raise GeminiServiceError(f"Gemini request failed: {exc}") from exc
+    last_error: Optional[Exception] = None
+    for model_name in _candidate_models():
+        for attempt in range(max_retries_per_model):
+            try:
+                return _call_gemini_once(model_name, payload, timeout=timeout)
+            except urllib.error.HTTPError as exc:
+                detail = exc.read().decode("utf-8", errors="ignore")[:240]
+                last_error = GeminiServiceError(f"Gemini ({model_name}) HTTP {exc.code}: {detail}")
+                if exc.code == 404:
+                    # Retired/missing model -> try next fallback model immediately
+                    break
+                if exc.code not in RETRYABLE_HTTP_CODES:
+                    # Permanent client error (400/401/403) -> fail closed immediately
+                    raise last_error from exc
+            except (urllib.error.URLError, TimeoutError, ValueError) as exc:
+                last_error = GeminiServiceError(f"Gemini ({model_name}) request failed: {exc}")
+            except GeminiServiceError as exc:
+                last_error = exc
 
-    candidates = data.get("candidates") or []
-    if not candidates:
-        raise GeminiServiceError("Gemini returned no candidates.")
-    parts = candidates[0].get("content", {}).get("parts") or []
-    text = "".join(part.get("text", "") for part in parts).strip()
-    if not text:
-        raise GeminiServiceError("Gemini returned empty output.")
-    return text
+            if attempt < max_retries_per_model - 1:
+                time.sleep(0.7 * (2 ** attempt))
+
+    raise last_error or GeminiServiceError("Gemini request failed after retries.")
 
 
 def _normalize_sig(value: str) -> str:
